@@ -51,6 +51,7 @@ Classes
 
 import Pyjo.Exception
 import Pyjo.File
+import Pyjo.Metrics
 import Pyjo.Transaction.HTTP
 import Pyjo.URL
 import Pyjo.UserAgent
@@ -95,6 +96,7 @@ class Pyjo_GCP_Credentials_Metadata(Provider.object):
         scopes: Sequence[str] | None = None,
         service_account: str = 'default',
         product_name_file: str = PRODUCT_NAME_FILE,
+        metrics: Pyjo.Metrics.object | None = None,
         ua: Pyjo.UserAgent.object | None = None,
         **kwargs: Any,
     ) -> None:
@@ -114,12 +116,16 @@ class Pyjo_GCP_Credentials_Metadata(Provider.object):
 
         The timeout of a request, of the ``GCE_METADATA_TIMEOUT`` environment
         variable, or 3 seconds, of a new :attr:`ua` of the provider, which
-        keeps no connections, as a token comes once an hour.
+        keeps no connections, as a token comes once an hour, and records its
+        requests to the ``metrics`` of the argument, or to those of any user
+        agent.
         """
 
         super().__init__(
             ua=ua
-            or Pyjo.UserAgent.new(connect_timeout=self.timeout, inactivity_timeout=self.timeout, max_connections=0),
+            or Pyjo.UserAgent.new(
+                connect_timeout=self.timeout, inactivity_timeout=self.timeout, max_connections=0, metrics=metrics
+            ),
             **kwargs,
         )
 

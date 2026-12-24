@@ -118,13 +118,13 @@ class Pyjo_GCP_Credentials_Chain(Provider.object):
         New providers of the Application Default Credentials, with
         :attr:`config`, :attr:`scopes` and the user agent of the chain, in
         their order, but the metadata server, which has a user agent of its
-        own, with a short timeout.
+        own, with a short timeout, and the metrics of the one of the chain.
         """
         options: dict[str, Any] = {'config': self.config, 'scopes': self.scopes, 'ua': self.ua, 'refresh': self.refresh}
         return [
             File.new(path=self.config.credentials_file, **options),
             File.new(path=self.config.adc_file(), optional=True, **options),
-            Metadata.new(scopes=self.scopes, refresh=self.refresh),
+            Metadata.new(scopes=self.scopes, refresh=self.refresh, metrics=self.ua.metrics),
         ]
 
     async def fetch(self) -> Credentials.object | None:

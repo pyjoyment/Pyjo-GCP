@@ -46,6 +46,18 @@ source: ::
         token = await iam.steps(Call('POST', f'/v1/projects/-/serviceAccounts/{email}:generateAccessToken', ...),
                                 source)
 
+A request that somebody else made gets the credentials of
+:meth:`~Pyjo_GCP_Client.authorize`, as those of ``Pyjo.OpenTelemetry``, of the
+distribution Pyjo-OpenTelemetry, which sends the metrics of an application to
+Cloud Monitoring with the Telemetry API, whose requests have 200 data points at
+most, and the attributes of :mod:`Pyjo.GCP.Resource`: ::
+
+    # Pyjoyment.Lite, with the requests of the tokens left out of the metrics of the application
+    gcp = Pyjo.GCP.Client.new(service='telemetry', ua=Pyjo.UserAgent.new(metrics=Pyjo.Metrics.new()))
+    plugin(
+        'OpenTelemetry', endpoint='https://telemetry.googleapis.com', authorize=gcp.authorize, max_data_points=200
+    )
+
 See also
 --------
 
@@ -60,6 +72,7 @@ import Pyjo.Base
 import Pyjo.Exception
 import Pyjo.Promise
 import Pyjo.Steps
+import Pyjo.Transaction.HTTP
 import Pyjo.URL
 import Pyjo.UserAgent
 
@@ -187,6 +200,25 @@ class Pyjo_GCP_Client(Pyjo.Base.object):
         scopes of the argument by default.
         """
 
+    def authorize(self, tx: Pyjo.Transaction.HTTP.object) -> Pyjo.Promise.object:
+        """::
+
+            promise = client.authorize(ua.build_tx('POST', 'https://telemetry.googleapis.com/v1/metrics', json=metrics))
+
+        Set :meth:`headers` of the credentials on the request of a transaction
+        that somebody else made and starts, non-blocking, and return a
+        :mod:`Pyjo.Promise` object that is fulfilled with the transaction. The
+        credentials are those of :meth:`call_p`, got again before they expire,
+        and an :attr:`anonymous` client sets none.
+        """
+        if self.anonymous:
+            return Pyjo.Promise.resolve(tx)
+
+        def authorized(credentials: Credentials.object | None) -> Pyjo.Transaction.HTTP.object:
+            return self._authorized(tx, _required(credentials))
+
+        return self.credentials.credentials_p().then(authorized)
+
     def call(self, call: Call.object) -> Any:
         """::
 
@@ -260,13 +292,19 @@ class Pyjo_GCP_Client(Pyjo.Base.object):
         """
         return Pyjo.Steps.Steps(self._steps(call, credentials))
 
+    def _authorized(
+        self, tx: Pyjo.Transaction.HTTP.object, credentials: Credentials.object
+    ) -> Pyjo.Transaction.HTTP.object:
+        for name, value in self.headers(credentials).items():
+            tx.req.headers.header(name, value)
+        return tx
+
     async def _steps(self, call: Call.object, credentials: Credentials.object | None) -> Any:
         if not self.anonymous and credentials is None:
             credentials = _required(await self.credentials.steps())
-        headers = self.headers(credentials) if credentials is not None and not self.anonymous else {}
         tx = call.build_tx(self.ua, Pyjo.URL.new(self.endpoint_url()))
-        for name, value in headers.items():
-            tx.req.headers.header(name, value)
+        if credentials is not None and not self.anonymous:
+            self._authorized(tx, credentials)
         return call.result(await Pyjo.Steps.Request.new(tx, self.ua))
 
 

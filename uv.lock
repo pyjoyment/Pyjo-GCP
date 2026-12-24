@@ -550,7 +550,7 @@ test = [{ name = "pyjo-opentelemetry", git = "https://github.com/pyjoyment/Pyjo-
 [[package]]
 name = "pyjo-opentelemetry"
 version = "0.1.0.dev1"
-source = { git = "https://github.com/pyjoyment/Pyjo-OpenTelemetry?branch=main#5369a52a3106ecca9211d62de46db5ced7a81947" }
+source = { git = "https://github.com/pyjoyment/Pyjo-OpenTelemetry?branch=main#3ac8671d3e8cdf1f439c66071852249a053093de" }
 dependencies = [
     { name = "pyjoyment" },
 ]

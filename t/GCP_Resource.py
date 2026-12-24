@@ -119,6 +119,7 @@ try:
             'cloud.provider': 'gcp',
             'cloud.platform': 'gcp_cloud_run',
             'cloud.account.id': 'myproject',
+            'gcp.project_id': 'myproject',
             'cloud.region': 'europe-central2',
             'faas.instance': '00ab',
         }
@@ -149,6 +150,7 @@ try:
             'cloud.provider': 'gcp',
             'cloud.platform': 'gcp_kubernetes_engine',
             'cloud.account.id': 'myproject',
+            'gcp.project_id': 'myproject',
             'k8s.cluster.name': 'prod',
             'host.id': '42',
         }
@@ -169,6 +171,7 @@ try:
             'cloud.provider': 'gcp',
             'cloud.platform': 'gcp_compute_engine',
             'cloud.account.id': 'myproject',
+            'gcp.project_id': 'myproject',
             'cloud.availability_zone': 'europe-central2-a',
             'cloud.region': 'europe-central2',
             'host.id': '42',

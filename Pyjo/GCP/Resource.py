@@ -16,11 +16,12 @@ Pyjo.GCP.Resource - Attributes of the platform of Google Cloud
 :mod:`Pyjo.GCP.Resource` tells where the program runs on Google Cloud, with the
 `attributes of the resource <https://opentelemetry.io/docs/specs/semconv/resource/>`_
 of OpenTelemetry, from the environment and the metadata server, as the resource
-detector of Google for the SDK of OpenTelemetry does. Cloud Monitoring rejects
-the metrics of OTLP without ``cloud.region`` or ``cloud.availability_zone``.
+detector of Google for the SDK of OpenTelemetry does. The Telemetry API rejects
+the metrics without ``gcp.project_id``, the project that they are written to, and
+without ``cloud.region`` or ``cloud.availability_zone``.
 
-Every platform has ``cloud.provider``, ``gcp``, ``cloud.platform`` and
-``cloud.account.id``, the project, and those of its own:
+Every platform has ``cloud.provider``, ``gcp``, ``cloud.platform``, and
+``cloud.account.id`` and ``gcp.project_id``, the project, and those of its own:
 
 Cloud Run, ``gcp_cloud_run``
     ``cloud.region``, ``faas.name`` of the service, the job or the worker pool,
@@ -138,9 +139,12 @@ class Pyjo_GCP_Resource(Pyjo.Base.object):
                 return {}
             platform = await self._kubernetes_engine() or await self._compute_engine()
 
+        # The detector of Google has no gcp.project_id, which the Telemetry API takes the project of the metrics from
+        project = await metadata.text('project/project-id')
         attributes = {
             'cloud.provider': 'gcp',
-            'cloud.account.id': await metadata.text('project/project-id'),
+            'cloud.account.id': project,
+            'gcp.project_id': project,
             **platform,
         }
         return {name: value for name, value in attributes.items() if value is not None}

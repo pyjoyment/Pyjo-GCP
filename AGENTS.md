@@ -496,6 +496,47 @@ Drive, which the client of Google knows of its discovery document, as
 the media of the XML API of Cloud Storage. The error of a media download is
 JSON, which `error` reads before `parse`.
 
+## The Metrics
+
+The metrics of an application go to Cloud Monitoring with OTLP, which
+Pyjo-OpenTelemetry has, not with `timeSeries.create` of the Monitoring API,
+which would need a format of its own: the Telemetry API,
+`telemetry.googleapis.com`, takes OTLP over HTTP with JSON. The distribution
+gives what only Google Cloud knows, the access token and the resource, and does
+not depend on Pyjo-OpenTelemetry, whose exporter takes any function as
+`authorize` and any mapping as the resource.
+
+`authorize` of `Pyjo.GCP.Client` sets the headers of `headers` on a transaction
+that somebody else made, so the token, the quota project and the token bound to
+a certificate are those of a call. It does not replace the user agent of the
+exporter, so the client certificate of mTLS is not on its connection. The
+service account needs `roles/telemetry.metricsWriter`, and
+`roles/serviceusage.serviceUsageConsumer` for the project of the quota.
+
+`Pyjo.GCP.Resource` has the names and the values of the attributes of the
+resource detector of Google in opentelemetry-python-contrib, so that a program
+in another language on the same platform has the same ones, and `gcp.project_id`,
+which the detector does not have: without it the Telemetry API answers 400,
+whatever the project of the quota, and with a `Status` in Protobuf also to a
+request in JSON. The Telemetry API rejects a point without a location, of `cloud.availability_zone` or
+`cloud.region`, or without an instance, which `service.instance.id` of
+Pyjo-OpenTelemetry gives each worker: `faas.instance` alone would be the same
+for the workers of an instance of Cloud Run, whose points would be of one series. It detects Cloud Run from its environment, without
+the request that finds the metadata server, and GKE from the attributes of the
+cluster, as a cluster of Kubernetes on machines of Compute Engine has none. It
+is detected in `after_server_start`, in each worker, not at the load of the
+application, which `generate` and the tests do outside of Google Cloud, where
+the attempts of the metadata server take seconds.
+
+The requests of the metadata server are in the metrics of the application by
+default, as any request of a user agent, so the provider of the metadata server
+takes `metrics`, which the chain gives it from its own user agent: the client
+of the example has a user agent with a `Pyjo.Metrics` that no reader collects,
+and neither the tokens nor the attributes make series that somebody pays for.
+
+An export has 200 data points at most, the limit of the Telemetry API, which
+`max_data_points` of the plugin takes.
+
 ## The Examples
 
 `examples/` has the scripts that show what the distribution is for, a few
@@ -583,6 +624,31 @@ stop found.
 `t/examples/sendmail.py` runs it against the Gmail API of its own of
 `GMAIL_EMULATOR_HOST`, which `<SERVICE>_EMULATOR_HOST` of `Pyjo.GCP.Config`
 gives any service, without credentials.
+
+`examples/cloud_run_metrics` is an application on Cloud Run with its OpenTofu,
+as `examples/cloud_run_source` of Pyjoyment, from the archive of
+`generate cloud-run-source`, and `t/examples/cloud_run_metrics.py` runs it with
+the environment of Cloud Run against a metadata server and a Telemetry API of
+its own, or requests the service of `TEST_CLOUD_RUN_METRICS_URL`. The metrics of
+the service are in Cloud Monitoring, which the test does not read. Cloud Run
+gives an instance 10 seconds after `TERM`, which the graceful stop of the
+server and the last export share, so both have timeouts below their defaults.
+With the billing by requests, the default, an instance has no CPU between them
+but for its probes, so the timer of an export fires with the liveness probe, a
+request or `TERM`, and a longer period of the probe delays the exports.
+
+The positions of 0 are left out of the tiles of the dashboard, as Cloud
+Monitoring does not keep them, and each plan would have a change of it.
+`cache-keys` of `pyproject.toml` names the modules, as uv would otherwise put
+the build of the checkout that it has in its cache into the archive after a
+change of a module only.
+
+The inline metadata of the application takes Pyjo-GCP of the checkout, and
+Pyjo-OpenTelemetry from its Git repository while the release does not have what
+the example uses, as `[tool.uv.sources]` of `pyproject.toml` does for the group
+`test`, which the test of the example needs; the distribution itself does not
+depend on it. Both sources go away with the release of Pyjo-OpenTelemetry,
+before the one of this distribution.
 
 ## Imports of the Package
 

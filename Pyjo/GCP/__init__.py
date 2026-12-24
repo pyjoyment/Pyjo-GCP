@@ -43,6 +43,9 @@ API. What it has is what such a program needs:
   :mod:`Pyjo.GCP.X509`;
 * the errors of the JSON APIs as :mod:`Pyjo.GCP.Error`, with their status of
   HTTP, their status of ``google.rpc.Status`` and their reason;
+* the attributes of the platform, as the region and the service of Cloud Run,
+  of :mod:`Pyjo.GCP.Resource`, and the credentials of a request that somebody
+  else made, so that the metrics of an application go to Cloud Monitoring;
 * blocking and non-blocking calls alike, of :mod:`Pyjo.Steps`, so that an
   action of Pyjoyment awaits them in its event loop;
 * no dependency but Pyjoyment: the RS256 of the keys of the service accounts
@@ -57,7 +60,7 @@ See also
 --------
 
 :mod:`Pyjo.GCP.Client`, :mod:`Pyjo.GCP.Credentials`, :mod:`Pyjo.GCP.Config`,
-:mod:`Pyjo.UserAgent`, :mod:`Pyjoyment`, https://github.com/pyjoyment/Pyjoyment.
+:mod:`Pyjo.GCP.Resource`, :mod:`Pyjo.UserAgent`, :mod:`Pyjoyment`, https://github.com/pyjoyment/Pyjoyment.
 """
 
 import importlib.metadata

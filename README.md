@@ -28,7 +28,9 @@ impersonated service account, Workload Identity Federation of a file, a URL, an
 executable, AWS or a certificate of X.509, a user of a workforce pool, and the
 metadata server of Compute Engine, GKE, Cloud Run and Cloud Functions. It calls
 the JSON APIs blocking and non-blocking, with their emulators, a universe
-domain and mTLS, and depends on Pyjoyment only.
+domain and mTLS, authorizes the metrics that
+[Pyjo-OpenTelemetry](https://github.com/pyjoyment/Pyjo-OpenTelemetry) sends to
+Cloud Monitoring, and depends on Pyjoyment only.
 
 ## Installation
 
@@ -66,6 +68,10 @@ or a message sent with the Gmail API, in the place of `sendmail`, also for
 ```sh
 uv run python examples/sendmail.py --subject noreply@example.com -t -i < message.eml
 ```
+
+or the metrics of an application on Cloud Run, which
+[`examples/cloud_run_metrics/`](examples/cloud_run_metrics) sends to Cloud
+Monitoring and deploys with OpenTofu.
 
 ## Documentation
 

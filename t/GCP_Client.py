@@ -225,6 +225,38 @@ with subtest('Calls'):
     is_ok(client().steps(Call('GET', '/storage/v1/b/mybucket/o/a.txt'), token).run(ua)['name'], 'a.txt', 'steps')
     is_ok(seen['authorization'], 'Bearer ya29.given', 'credentials of the steps')
 
+with subtest('Authorization of a transaction'):
+    credentials = Static(quota_project='quota')
+    storage = client(credentials=credentials)
+
+    # The user agent of somebody else, which starts its transaction itself
+    other = Pyjo.UserAgent.new()
+    other.server.app = app
+
+    async def send(client, count=1):
+        for _ in range(count):
+            tx = other.build_tx('POST', '/gcs/storage/v1/b?project=myproject', {'X-Test': '1'}, json={'name': 'new'})
+            ok((await client.authorize(tx)) is tx, 'the transaction')
+            is_ok((await other.start_p(tx)).res.json('/name'), 'new', 'response')
+
+    Pyjo.Promise.new(send(storage, 2)).wait()
+    is_ok((seen['authorization'], seen['quota']), ('Bearer ya29.static', 'quota'), 'headers of the credentials')
+    is_ok(seen['body'], b'{"name":"new"}', 'the body as it is')
+    is_ok(credentials.count, 1, 'credentials once')
+
+    # The credentials that are about to expire are got again
+    credentials.cached = credentials.cached.copy(expiration=Pyjo.GCP.Credentials.expiration_in(60))
+    Pyjo.Promise.new(send(storage)).wait()
+    is_ok(credentials.count, 2, 'credentials again')
+
+    Pyjo.Promise.new(send(client(anonymous=True, credentials=Nothing()))).wait()
+    is_ok(seen['authorization'], None, 'anonymous')
+
+    tx = other.build_tx('GET', '/gcs/storage/v1/b/mybucket/o')
+    result = wait(client(credentials=Nothing()).authorize(tx))
+    like_ok(str(result['error']), re.compile(r'^No credentials of Google Cloud'), 'no credentials')
+    is_ok(tx.req.headers.authorization, None, 'no header')
+
 with subtest('Errors'):
     storage = client()
     e = error_of(lambda: storage.call(Call('GET', '/storage/v1/b/missing/o')))

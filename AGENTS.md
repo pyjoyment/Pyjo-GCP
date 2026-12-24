@@ -515,8 +515,10 @@ service account needs `roles/telemetry.metricsWriter`, and
 
 `Pyjo.GCP.Resource` has the names and the values of the attributes of the
 resource detector of Google in opentelemetry-python-contrib, so that a program
-in another language on the same platform has the same ones. The Telemetry API
-rejects a point without a location, of `cloud.availability_zone` or
+in another language on the same platform has the same ones, and `gcp.project_id`,
+which the detector does not have: without it the Telemetry API answers 400,
+whatever the project of the quota, and with a `Status` in Protobuf also to a
+request in JSON. The Telemetry API rejects a point without a location, of `cloud.availability_zone` or
 `cloud.region`, or without an instance, which `service.instance.id` of
 Pyjo-OpenTelemetry gives each worker: `faas.instance` alone would be the same
 for the workers of an instance of Cloud Run, whose points would be of one series. It detects Cloud Run from its environment, without
@@ -631,8 +633,15 @@ its own, or requests the service of `TEST_CLOUD_RUN_METRICS_URL`. The metrics of
 the service are in Cloud Monitoring, which the test does not read. Cloud Run
 gives an instance 10 seconds after `TERM`, which the graceful stop of the
 server and the last export share, so both have timeouts below their defaults.
-With the billing by requests, the default, an instance has no CPU between them,
-so the timer of an export fires with the next request, or after `TERM`.
+With the billing by requests, the default, an instance has no CPU between them
+but for its probes, so the timer of an export fires with the liveness probe, a
+request or `TERM`, and a longer period of the probe delays the exports.
+
+The positions of 0 are left out of the tiles of the dashboard, as Cloud
+Monitoring does not keep them, and each plan would have a change of it.
+`cache-keys` of `pyproject.toml` names the modules, as uv would otherwise put
+the build of the checkout that it has in its cache into the archive after a
+change of a module only.
 
 The inline metadata of the application takes Pyjo-GCP of the checkout, and
 Pyjo-OpenTelemetry from its Git repository while the release does not have what

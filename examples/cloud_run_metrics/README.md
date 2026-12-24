@@ -78,14 +78,15 @@ tofu -chdir=examples/cloud_run_metrics destroy
 
 ## CPU between the requests
 
-An instance has its CPU only while it serves a request, unless `cpu_always` is
-`true`, so an export between the requests waits for the next one, and the
-metrics of a service with little traffic come late. The last export comes when
-Cloud Run stops the instance, which has its CPU then, for 10 seconds:
-`PYJO_GRACEFUL_TIMEOUT` and `OTEL_EXPORTER_OTLP_TIMEOUT` of `service.tf` share
-them.
+An instance has its CPU only while it serves a request or a probe, unless
+`cpu_always` is `true`, so an export between the requests waits for the next
+probe, the one of `liveness_probe` of `service.tf`, each 30 seconds. Without
+it, the metrics of a service with little traffic would wait for a request. The
+last export comes when Cloud Run stops the instance, in the 10 seconds that it
+gives it, which `PYJO_GRACEFUL_TIMEOUT` and `OTEL_EXPORTER_OTLP_TIMEOUT` of
+`service.tf` share.
 
-With `cpu_always`, the exports come on time, and Cloud Run bills the instance
+With `cpu_always`, the exports have the CPU whenever they come, and Cloud Run bills the instance
 for all its life, not for its requests.
 
 ## Cost

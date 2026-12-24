@@ -51,7 +51,12 @@ def value(c):
 
 @post('/v1/metrics')
 def export(c):
-    exports.append({'authorization': c.req.headers.authorization, 'metrics': c.req.json()['resourceMetrics'][0]})
+    metrics = c.req.json()['resourceMetrics'][0]
+    # As the Telemetry API does, which answers with a Status in Protobuf
+    if 'gcp.project_id' not in [attribute['key'] for attribute in metrics['resource']['attributes']]:
+        c.render(data=b'\\x08\\x03\\x12\\x07Missing', format='bin', status=400)
+        return
+    exports.append({'authorization': c.req.headers.authorization, 'metrics': metrics})
     c.render(json={})
 
 
@@ -67,14 +72,15 @@ ua = Pyjo.UserAgent.new(max_connections=0)
 servers = []
 
 
-def serve(script, **env):
+# Until the path answers with 200, as the one of the readiness does once the hooks of the start are done
+def serve(script, path, **env):
     base = f'http://127.0.0.1:{Pyjo.IOLoop.Server.object.generate_port()}'
     env = {'PYTHONPATH': os.pathsep.join(path for path in sys.path if path), **env}
     process = subprocess.Popen([sys.executable, str(script), 'daemon', '-l', base], env={**ENV, **env})
     servers.append(process)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline and process.poll() is None:
-        if ua.get(f'{base}/').res.code is not None:
+        if ua.get(f'{base}{path}').res.code == 200:
             break
         time.sleep(0.1)
     return base
@@ -88,10 +94,11 @@ try:
     if URL:
         google, base = None, URL
     else:
-        google = serve(GOOGLE)
+        google = serve(GOOGLE, '/')
         host = google.removeprefix('http://')
         base = serve(
             EXAMPLE,
+            '/health/ready',
             CLOUDSDK_CONFIG=str(tmp),
             GCE_METADATA_HOST=host,
             GCE_METADATA_IP=host,
@@ -134,6 +141,7 @@ try:
                 'cloud.region': 'europe-central2',
                 'faas.name': 'shop',
                 'faas.version': 'shop-00001-abc',
+                'gcp.project_id': 'myproject',
                 'service.name': 'shop',
             }
             is_deeply_ok({name: resource.get(name) for name in expected}, expected, 'resource')

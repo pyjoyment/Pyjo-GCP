@@ -40,6 +40,8 @@ test = ["Pyjo-OpenTelemetry"]
 
 [tool.uv]
 default-groups = ["test"]
+# uv builds the checkout again for the archive of the example when a module changes, not only pyproject.toml
+cache-keys = [{ file = "pyproject.toml" }, { file = "Pyjo/**/*.py" }]
 
 # authorize of Pyjo.OpenTelemetry is not released yet: its Git repository until its release
 [tool.uv.sources]

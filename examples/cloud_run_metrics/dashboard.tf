@@ -33,24 +33,26 @@ resource "google_monitoring_dashboard" "this" {
     mosaicLayout = {
       columns = 48
       tiles = [
-        for i, chart in local.charts : {
-          xPos   = i % 2 * 24
-          yPos   = floor(i / 2) * 16
-          width  = 24
-          height = 16
-          widget = {
-            title = chart.title
-            xyChart = {
-              dataSets = [{
-                plotType = "LINE"
-                timeSeriesQuery = {
-                  prometheusQuery = chart.query
-                  unitOverride    = chart.unit
-                }
-              }]
+        # Without a position of 0, which Cloud Monitoring does not keep, so that it would be a change of each plan
+        for i, chart in local.charts : merge(
+          { for name, value in { xPos = i % 2 * 24, yPos = floor(i / 2) * 16 } : name => value if value != 0 },
+          {
+            width  = 24
+            height = 16
+            widget = {
+              title = chart.title
+              xyChart = {
+                dataSets = [{
+                  plotType = "LINE"
+                  timeSeriesQuery = {
+                    prometheusQuery = chart.query
+                    unitOverride    = chart.unit
+                  }
+                }]
+              }
             }
           }
-        }
+        )
       ]
     }
   })

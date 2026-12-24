@@ -1,6 +1,6 @@
 # Examples
 
-Short scripts that show what Pyjo-GCP does, with the Application Default
+Scripts that show what Pyjo-GCP does, with the Application Default
 Credentials that the client libraries of Google find, of any kind: the key of
 a service account of `GOOGLE_APPLICATION_CREDENTIALS`, the credentials of
 `gcloud auth application-default login`, Workload Identity Federation, or the
@@ -8,10 +8,11 @@ metadata server of Compute Engine, GKE or Cloud Run.
 
 ## Layout
 
-| Script        | What it does                                                                         |
-| ------------- | ------------------------------------------------------------------------------------ |
-| `gcs.py`      | serves a bucket of Cloud Storage as a website, an application of Pyjoyment.Lite      |
-| `sendmail.py` | sends a message of the standard input with the Gmail API, in the place of `sendmail` |
+| Script               | What it does                                                                                   |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| `cloud_run_metrics/` | an application on Cloud Run that sends its metrics to Cloud Monitoring, deployed with OpenTofu |
+| `gcs.py`             | serves a bucket of Cloud Storage as a website, an application of Pyjoyment.Lite                |
+| `sendmail.py`        | sends a message of the standard input with the Gmail API, in the place of `sendmail`           |
 
 ## Running
 
@@ -43,6 +44,11 @@ An emulator, as fake-gcs-server, takes no credentials:
 ```sh
 uv run python examples/gcs.py --emulator-host localhost:4443 --bucket mybucket daemon
 ```
+
+The application of `cloud_run_metrics/` runs on Google Cloud Run, from its
+source, and sends its metrics to Cloud Monitoring with the plugin of
+Pyjo-OpenTelemetry and the credentials of Pyjo-GCP, with a dashboard of them,
+as [`cloud_run_metrics/README.md`](cloud_run_metrics/README.md) says.
 
 ## sendmail
 

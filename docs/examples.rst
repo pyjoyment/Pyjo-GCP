@@ -38,3 +38,19 @@ upload of ``messages.send``. With ``-bd``, an SMTP server of
 
 .. include:: ../examples/sendmail.py
    :code: python
+
+
+Metrics on Cloud Run
+--------------------
+
+An application on Google Cloud Run that sends its metrics to Cloud Monitoring,
+with the plugin of the distribution Pyjo-OpenTelemetry, the access tokens of
+:meth:`~Pyjo.GCP.Client.Pyjo_GCP_Client.authorize` and the attributes of
+:mod:`Pyjo.GCP.Resource`, without a collector. The directory of the example has
+the OpenTofu that deploys it, with a dashboard, and its ``README.md`` says how,
+and what the metrics cost. ::
+
+    uv run python examples/cloud_run_metrics/app/app.py daemon
+
+.. include:: ../examples/cloud_run_metrics/app/app.py
+   :code: python

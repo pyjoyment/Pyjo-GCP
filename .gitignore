@@ -13,6 +13,17 @@ __pycache__/
 # Caches of the tools
 .ruff_cache/
 
+# The working directories of OpenTofu, with the locks of the providers, which are
+# not locked, the states and the variables of each one
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfvars
+
+# The archive that "generate cloud-run-source" writes for OpenTofu
+/examples/cloud_run_metrics/app/dist/
+
 # Secrets, as in the rules of .claude/settings.json
 .env
 .env.*

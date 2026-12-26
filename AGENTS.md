@@ -643,12 +643,9 @@ Monitoring does not keep them, and each plan would have a change of it.
 the build of the checkout that it has in its cache into the archive after a
 change of a module only.
 
-The inline metadata of the application takes Pyjo-GCP of the checkout, and
-Pyjo-OpenTelemetry from its Git repository while the release does not have what
-the example uses, as `[tool.uv.sources]` of `pyproject.toml` does for the group
-`test`, which the test of the example needs; the distribution itself does not
-depend on it. Both sources go away with the release of Pyjo-OpenTelemetry,
-before the one of this distribution.
+The inline metadata of the application takes Pyjo-GCP of the checkout. The group
+`test` of `pyproject.toml` has Pyjo-OpenTelemetry, which the test of the example
+needs; the distribution itself does not depend on it.
 
 ## Imports of the Package
 

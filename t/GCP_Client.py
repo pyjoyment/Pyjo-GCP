@@ -31,7 +31,7 @@ def record(c):
     seen.clear()
     seen.update(
         method=c.req.method,
-        path=c.req.url.path.to_str(),
+        path=c.req.raw_path,
         query=c.req.url.query.to_str(),
         authorization=c.req.headers.authorization,
         quota=c.req.headers.header('x-goog-user-project'),

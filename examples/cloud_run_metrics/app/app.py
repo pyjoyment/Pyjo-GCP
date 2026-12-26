@@ -4,7 +4,6 @@
 #
 # [tool.uv.sources]
 # Pyjo-GCP = { path = "../../.." }
-# Pyjo-OpenTelemetry = { git = "https://github.com/pyjoyment/Pyjo-OpenTelemetry" }
 # ///
 import Pyjo.GCP.Client
 import Pyjo.GCP.Resource

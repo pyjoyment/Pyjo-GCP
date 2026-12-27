@@ -24,8 +24,11 @@ resource "google_cloud_run_v2_service" "this" {
   deletion_protection  = false
   invoker_iam_disabled = var.public
 
+  # Cloud Run keeps no maximum with the manual scaling, so a plan would set it again each time
   scaling {
-    max_instance_count = var.max_instances
+    scaling_mode          = var.enabled ? "AUTOMATIC" : "MANUAL"
+    manual_instance_count = var.enabled ? null : 0
+    max_instance_count    = var.enabled ? var.max_instances : null
   }
 
   template {

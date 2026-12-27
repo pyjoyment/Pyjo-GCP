@@ -69,6 +69,14 @@ has dots, so it goes in quotes inside the braces:
 sum by (status) (rate({"shop.orders", job="pyjoyment-metrics"}[5m]))
 ```
 
+An instance stops when no request comes for a while, and the next request
+starts one. To keep the resources without any instance, scale the service to
+zero, where it answers 503 until an `apply` without the variable:
+
+```sh
+tofu -chdir=examples/cloud_run_metrics apply -var enabled=false
+```
+
 The resources go away with the command below, which leaves the APIs of the
 project enabled, and the metrics until their retention ends:
 

@@ -4,6 +4,7 @@ import Pyjo.UserAgent
 
 from Pyjo.Test import *
 
+import json
 import os
 import smtplib
 import socket
@@ -22,6 +23,8 @@ EXAMPLE = ROOT.child('examples', 'sendmail.py').to_str()
 GMAIL = tmp.child('gmail.py').spew(r"""
 from Pyjoyment.Lite import *
 
+import Pyjo.IOLoop
+
 app.log.level = 'fatal'
 MESSAGES = []
 
@@ -38,6 +41,11 @@ def send(c):
     for status, text in ((403, 'Forbidden'), (400, 'Invalid'), (503, 'Unavailable')):
         if f'Subject: {text}'.encode() in message:
             return c.render(json={'error': {'code': status, 'message': f'{text} message'}}, status=status)
+    if b'Subject: Empty' in message:
+        return c.render(data=b'')
+    if b'Subject: Slow' in message:
+        c.render_later()
+        return Pyjo.IOLoop.timer(1, lambda loop: c.render(json={'id': 'slow'}))
     c.render(json={'id': f'm{len(MESSAGES)}', 'threadId': 't1', 'labelIds': ['SENT']})
 
 
@@ -139,7 +147,7 @@ try:
     with subtest('Errors'):
         code, error = sendmail(MESSAGE, '-i')
         is_ok(code, 64, 'no recipients without -t')
-        like_ok(error, r'^sendmail\.py: no recipients, of the arguments or of -t', 'error of the recipients')
+        like_ok(error, r'\[fatal\] sendmail\.py: no recipients, of the arguments or of -t', 'error of the recipients')
         is_ok(sendmail('Subject: Nobody\n\nHello\n', '-t')[0], 64, 'no recipients of the headers')
         is_ok(sendmail(MESSAGE, '--unknown')[0], 64, 'unknown option')
         is_ok(sendmail(MESSAGE, '-t', '-f')[0], 64, '-f without a value')
@@ -148,7 +156,7 @@ try:
         for text, status in errors:
             code, error = sendmail(MESSAGE.replace('Subject: Hello', f'Subject: {text}'), '-t', '-i')
             is_ok(code, status, f'exit code of {text}')
-            like_ok(error, rf'^sendmail\.py: cannot send the message: \d+: {text} message', f'error of {text}')
+            like_ok(error, rf'\[fatal\] sendmail\.py: cannot send the message: \d+: {text} message', f'error of {text}')
 
         code, error = sendmail(MESSAGE, '-t', '--subject', 'me@example.com', GMAIL_EMULATOR_HOST='')
         is_ok(code, 78, 'subject without the key of a service account')
@@ -191,10 +199,14 @@ try:
                     except smtplib.SMTPDataError as e:
                         is_ok(e.smtp_code, status, f'reply of {text}')
 
+                is_ok(smtp.sendmail('app@example.com', ['alice@example.com'], 'Subject: Empty\r\n\r\nx\r\n'), {},
+                      'message sent, of a reply of the API without an id')  # fmt: skip
                 is_ok(smtp.docmd('DATA')[0], 503, 'DATA without RCPT')
                 is_ok(smtp.docmd('RCPT TO:<alice@example.com>')[0], 503, 'RCPT without MAIL')
                 is_ok(smtp.docmd('MAIL FROM:<app@example.com> SIZE=99999999')[0], 552, 'SIZE over the limit')
                 is_ok(smtp.docmd('MAIL FROM app@example.com')[0], 501, 'syntax of MAIL')
+                smtp.command_encoding = 'utf-8'
+                is_ok(smtp.docmd('MAIL FROM:<\u017c@example.com>')[0], 553, 'sender that is not ASCII')
                 is_ok(smtp.docmd('AUTH PLAIN AGFwcABzZWNyZXQ=')[0], 502, 'no AUTH')
                 is_ok(smtp.docmd('STARTTLS')[0], 502, 'no STARTTLS')
                 is_ok(smtp.docmd('VRFY alice')[0], 252, 'VRFY')
@@ -224,6 +236,78 @@ try:
         is_ok(daemon.returncode, 0, 'server stopped of SIGTERM')
         ok(time.monotonic() - stop < 5, 'server without connections stopped at once, of the wakeup of the signal')
         is_ok(stderr.slurp().decode(), '', 'nothing on the standard error of the server')
+
+    with subtest('Log'):
+        code, error = sendmail(MESSAGE, '-t', '-i', PYJO_LOG_LEVEL='')
+        is_ok((code, error), (0, ''), 'nothing of a message that is sent, by default')
+        code, error = sendmail(MESSAGE, '-t', '-i', PYJO_LOG_LEVEL='info')
+        like_ok(error, r"\[info\] Gmail API accepted the message id=m\d+ threadId=t1 labelIds=\['SENT'\]\n$",
+                'reply of the Gmail API')  # fmt: skip
+
+        smtp_port, _ = listen()
+        stderr = tmp.child('log')
+        with stderr.open('w') as log:
+            daemon = subprocess.Popen(
+                [sys.executable, EXAMPLE, '-bd', '--listen', f'127.0.0.1:{smtp_port}'],
+                env={**env, 'PYJO_LOG_LEVEL': '', 'PYJO_LOG_FORMAT': 'json'},
+                stdout=subprocess.DEVNULL,
+                stderr=log,
+            )
+        try:
+            wait_for(daemon, smtp_port)
+            with smtplib.SMTP('127.0.0.1', smtp_port, timeout=10) as smtp:
+                client = '{}:{}'.format(*smtp.sock.getsockname())
+                smtp.sendmail('app@example.com', ['alice@example.com'], b'Subject: Hello\r\n\r\nx\r\n')
+                try:
+                    smtp.sendmail('app@example.com', ['alice@example.com'], b'Subject: Forbidden\r\n\r\nx\r\n')
+                    fail('reply of an error')
+                except smtplib.SMTPDataError as e:
+                    is_ok(e.smtp_code, 550, 'reply of an error')
+
+            # A server that stops sends the message in progress first, and closes the connection of an idle client
+            with (
+                socket.create_connection(('127.0.0.1', smtp_port), timeout=10) as idle,
+                idle.makefile('rb') as idle_stream,
+                socket.create_connection(('127.0.0.1', smtp_port), timeout=10) as busy,
+                busy.makefile('rb') as busy_stream,
+            ):
+                idle_stream.readline()
+                busy_stream.readline()
+                busy.sendall(b'MAIL FROM:<app@example.com>\r\nRCPT TO:<bob@example.com>\r\nDATA\r\n')
+                is_ok([busy_stream.readline()[:4] for _ in range(3)], [b'250 ', b'250 ', b'354 '], 'message begins')
+                busy.sendall(b'Subject: Slow\r\n\r\nx\r\n.\r\n')
+                deadline = time.monotonic() + 10
+                while 'Subject: Slow' not in last()['message'] and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                daemon.terminate()
+                like_ok(idle_stream.read().decode(), r'^421 4\.3\.2 [^\n]+\n$', 'idle client told of the stop')
+                is_ok(busy_stream.readline(), b'250 2.0.0 OK slow\r\n', 'message in progress sent')
+                like_ok(busy_stream.read().decode(), r'^421 4\.3\.2 [^\n]+\n$', 'client told of the stop after it')
+            is_ok(daemon.wait(10), 0, 'server stopped')
+        finally:
+            if daemon.poll() is None:
+                daemon.kill()
+                daemon.wait()
+
+        lines = [json.loads(line) for line in stderr.slurp().decode().splitlines()]
+        is_ok(lines[0]['message'], f'Listening on 127.0.0.1:{smtp_port}', 'start of the server')
+        of_client = [line for line in lines if line.get('client') == client]
+        is_ok(
+            [(line['severity'], line['message']) for line in of_client],
+            [
+                ('INFO', 'EHLO'),
+                ('INFO', 'MAIL FROM'),
+                ('INFO', 'RCPT TO'),
+                ('INFO', 'Gmail API accepted the message'),
+                ('INFO', 'MAIL FROM'),
+                ('INFO', 'RCPT TO'),
+                ('ERROR', '550 5.7.1 403: Forbidden message'),
+            ],
+            'messages of a connection, with its client',
+        )
+        is_ok((of_client[1]['sender'], of_client[2]['recipient']), ('app@example.com', 'alice@example.com'), 'envelope')
+        like_ok(of_client[3]['id'], r'^m\d+$', 'id of the message')
+        is_ok(len([line for line in lines if line['message'] == 'Stopping']), 1, 'stop of the server')
 finally:
     gmail.terminate()
     gmail.wait()

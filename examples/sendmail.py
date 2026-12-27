@@ -8,14 +8,17 @@ import Pyjo.GCP.Credentials.Impersonated
 import Pyjo.GCP.Credentials.ServiceAccount
 import Pyjo.GCP.Error
 import Pyjo.IOLoop
+import Pyjo.Log
+import Pyjo.Promise
+import Pyjo.Server.Daemon
 import Pyjo.UserAgent
 
+from Pyjo.Log import Field
 from Pyjo.Util import getenv
 
 import email.parser
 import email.utils
 import re
-import signal
 import socket
 import sys
 
@@ -43,9 +46,14 @@ EX_CONFIG = 78
 # domain-wide delegation of Google Workspace
 SCOPES = ['https://www.googleapis.com/auth/gmail.send']
 
+# The log of the standard error, of the format of PYJO_LOG_FORMAT, as json with the severity of Cloud Logging, and of the
+# level of PYJO_LOG_LEVEL; by default the server of -bd tells what it does, and a message of the standard input only what
+# is wrong with it, as PHP and cron take the output of sendmail for an error
+LOG = Pyjo.Log.new(level=getenv('PYJO_LOG_LEVEL') or 'warn')
+
 
 def fail(code, message):
-    print(f'sendmail.py: {message}', file=sys.stderr)
+    LOG.fatal(f'sendmail.py: {message}')
     sys.exit(code)
 
 
@@ -171,6 +179,17 @@ class SendMessage(Pyjo.GCP.Call.object):
         return ua.build_tx(self.method, url, {**self.headers, 'Content-Type': 'message/rfc822'}, self.message)
 
 
+# The reply of messages.send of a message that Gmail has taken: its id, its thread and its labels, as SENT; returns the
+# id, or nothing of a reply without one, as the message is sent anyway
+def log_sent(log, result):
+    result = result if isinstance(result, dict) else {}
+    log.info(
+        'Gmail API accepted the message',
+        *(Field(name, result[name]) for name in ('id', 'threadId', 'labelIds') if name in result),
+    )
+    return result.get('id', '')
+
+
 def exit_code(e):
     return EX_NOPERM if e.code in (401, 403) else EX_UNAVAILABLE
 
@@ -184,7 +203,7 @@ def send(opts, gmail):
         fail(EX_USAGE, 'no recipients in the To, Cc and Bcc headers of the message')
     message = complete(message, opts['sender'], opts['name'], opts['recipients'])
     try:
-        gmail.call(SendMessage(message))
+        log_sent(LOG, gmail.call(SendMessage(message)))
     except Pyjo.GCP.Error.object as e:
         fail(exit_code(e), f'cannot send the message: {e.message}')
     except Pyjo.Exception.object as e:
@@ -197,22 +216,28 @@ MAX_RECIPIENTS = 100
 HOSTNAME = socket.gethostname()
 
 
+# The address of the client of a connection, ADDRESS:PORT, of a connection that may be closed already
+def peer(stream):
+    try:
+        address, port, *_ = stream.handle.getpeername()
+        return f'{address}:{port}'
+    except (AttributeError, OSError, ValueError):
+        return 'unknown'
+
+
 # An SMTP session of RFC 5321, of a client of -bd, whose messages go to the Gmail API: a reply for each command, a
 # message of DATA that ends with a line of a dot, whose dots of the client before a line are left out, and the commands
-# that the client sends before a reply, of PIPELINING, kept in the buffer until the message before them is sent, as the
-# Gmail API answers in the event loop of the server; there is no AUTH, so the server listens on the loopback by default
+# that the client sends before a reply, of PIPELINING, wait until the message before them is sent, as the session goes on
+# only then; there is no AUTH, so the server listens on the loopback by default
 class Session:
     def __init__(self, stream, gmail):
         self.stream = stream
         self.gmail = gmail
-        self.buffer = b''
+        self.log = LOG.context({'client': peer(stream)})
         self.busy = False
-        self.closed = False
+        self.closing = False
         self.reset()
         stream.timeout = 300
-        stream.on('read', lambda stream, chunk: self.read(chunk))
-        stream.on('close', lambda stream: setattr(self, 'closed', True))
-        self.reply(220, f'{HOSTNAME} ESMTP sendmail.py of the Gmail API')
 
     def reset(self):
         self.sender = None
@@ -220,48 +245,78 @@ class Session:
         self.data = None
         self.size = 0
 
-    def reply(self, code, *lines):
-        if self.closed:
-            return
+    # A reply of an error, 4xx or 5xx, goes to the log too, of the level that the caller gives it
+    def reply(self, code, *lines, level='warn'):
+        if code >= 400:
+            getattr(self.log, level)(f'{code} {lines[-1]}')
         for i, line in enumerate(lines):
             self.stream.write(f'{code}{"-" if i < len(lines) - 1 else " "}{line}\r\n'.encode())
 
-    def read(self, chunk):
-        self.buffer += chunk
-        self.process()
+    # The last reply, after which the session reads no more commands
+    def close(self, code, line, level='warn'):
+        self.closing = True
+        self.reply(code, line, level=level)
+        self.stream.close_gracefully()
 
-    def process(self):
-        while not self.busy and not self.closed and (end := self.buffer.find(b'\n')) != -1:
-            line, self.buffer = self.buffer[:end].rstrip(b'\r'), self.buffer[end + 1 :]
-            if self.data is None:
-                self.command(line.decode('utf-8', 'replace'))
-            elif line == b'.':
-                self.finish()
-            else:
-                self.size += len(line) + 2
-                if self.size <= MAX_SIZE:
-                    self.data.append(line[1:] if line.startswith(b'.') else line)
-        if self.data is None and len(self.buffer) > 4096:
-            self.buffer = b''
-            self.reply(500, '5.5.6 Line too long')
+    # The server stops: once the message in progress is sent, or at once
+    def stop(self):
+        if self.busy:
+            self.closing = True
+        else:
+            self.close(421, '4.3.2 The server is stopping', level='info')
+
+    async def run(self):
+        self.log.debug('Accepted connection')
+        self.reply(220, f'{HOSTNAME} ESMTP sendmail.py of the Gmail API')
+        rest = b''
+        async for chunk in self.stream:
+            *lines, rest = (rest + chunk).split(b'\n')
+            for line in lines:
+                await self.read(line.removesuffix(b'\r'))
+                if self.closing:
+                    return
+            if self.data is None and len(rest) > 4096:
+                rest = b''
+                self.reply(500, '5.5.6 Line too long')
+
+    async def read(self, line):
+        if self.data is None:
+            self.command(line.decode('utf-8', 'replace'))
+        elif line == b'.':
+            self.busy = True
+            await self.finish()
+            self.busy = False
+            self.reset()
+            if self.closing:
+                self.stop()
+        else:
+            self.size += len(line) + 2
+            if self.size <= MAX_SIZE:
+                self.data.append(line[1:] if line.startswith(b'.') else line)
 
     def command(self, line):
         verb, _, arg = line.partition(' ')
         verb = verb.upper()
         if verb == 'EHLO':
             self.reset()
+            self.log.info('EHLO', Field('helo', arg))
             self.reply(250, HOSTNAME, f'SIZE {MAX_SIZE}', '8BITMIME', 'PIPELINING')
         elif verb == 'HELO':
             self.reset()
+            self.log.info('HELO', Field('helo', arg))
             self.reply(250, HOSTNAME)
         elif verb == 'MAIL':
             if not (m := re.fullmatch(r'(?i)FROM:\s*<([^>]*)>(.*)', arg)):
                 return self.reply(501, '5.5.4 Syntax: MAIL FROM:<address>')
             if self.sender is not None:
                 return self.reply(503, '5.5.1 Sender already given')
+            # The From of the sender takes ASCII only, and EHLO has no SMTPUTF8
+            if not m[1].isascii():
+                return self.reply(553, '5.6.7 Non-ASCII sender not supported')
             if (size := re.search(r'(?i)\bSIZE=(\d+)', m[2])) and int(size[1]) > MAX_SIZE:
                 return self.reply(552, '5.3.4 Message too big')
             self.sender = m[1]
+            self.log.info('MAIL FROM', Field('sender', m[1]))
             self.reply(250, '2.1.0 OK')
         elif verb == 'RCPT':
             if self.sender is None:
@@ -271,6 +326,7 @@ class Session:
             if len(self.recipients) >= MAX_RECIPIENTS:
                 return self.reply(452, '4.5.3 Too many recipients')
             self.recipients.append(m[1])
+            self.log.info('RCPT TO', Field('recipient', m[1]))
             self.reply(250, '2.1.5 OK')
         elif verb == 'DATA':
             if not self.recipients:
@@ -285,8 +341,7 @@ class Session:
         elif verb == 'VRFY':
             self.reply(252, '2.1.5 Cannot VRFY user')
         elif verb == 'QUIT':
-            self.reply(221, '2.0.0 Bye')
-            self.stream.close_gracefully()
+            self.close(221, '2.0.0 Bye')
         elif verb in ('STARTTLS', 'AUTH'):
             self.reply(502, f'5.5.1 {verb} not implemented')
         else:
@@ -294,63 +349,73 @@ class Session:
 
     # The message to the Gmail API, with the From of MAIL FROM and the recipients of RCPT TO, whose reply waits for the
     # one of the API: a temporary error of 451, which the client tries again, and a permanent one of 550 or 554
-    def finish(self):
+    async def finish(self):
         if self.size > MAX_SIZE:
-            self.reset()
             return self.reply(552, '5.3.4 Message too big')
-        message = complete(b'\r\n'.join(self.data or []) + b'\r\n', self.sender, None, self.recipients)
-        self.busy = True
-
-        def sent(result):
-            self.reply(250, f'2.0.0 OK {result.get("id", "") if isinstance(result, dict) else ""}'.rstrip())
-
-        def failed(e):
-            if isinstance(e, Pyjo.GCP.Error.object) and e.code in (401, 403):
-                self.reply(550, f'5.7.1 {e.message}')
-            elif isinstance(e, Pyjo.GCP.Error.object) and e.code != 429 and e.code < 500:
-                self.reply(554, f'5.6.0 {e.message}')
+        message = complete(b'\r\n'.join(self.data) + b'\r\n', self.sender, None, self.recipients)
+        try:
+            result = await self.gmail.call_p(SendMessage(message))
+        except Pyjo.GCP.Error.object as e:
+            if e.code in (401, 403):
+                self.reply(550, f'5.7.1 {e.message}', level='error')
+            elif e.code != 429 and e.code < 500:
+                self.reply(554, f'5.6.0 {e.message}', level='error')
             else:
-                self.reply(451, f'4.3.0 {getattr(e, "message", e)}')
-
-        def done(*_):
-            self.reset()
-            self.busy = False
-            self.process()
-
-        self.gmail.call_p(SendMessage(message)).then(sent, failed).then(done, done)
+                self.reply(451, f'4.3.0 {e.message}', level='error')
+        except Exception as e:
+            self.reply(451, f'4.3.0 {getattr(e, "message", e)}', level='error')
+        else:
+            self.reply(250, f'2.0.0 OK {log_sent(self.log, result)}'.rstrip())
 
 
-# The SMTP server of -bd on the loopback by default, until SIGINT or SIGTERM stops it
+# The sessions of the open connections
+SESSIONS = set()
+
+
+# A connection of the SMTP server, until its client, its timeout or the stop of the server closes it
+@Pyjo.Promise.coroutine
+async def serve(stream, gmail):
+    session = Session(stream, gmail)
+    SESSIONS.add(session)
+    try:
+        await session.run()
+    except TimeoutError:
+        session.log.warn('Connection timed out')
+    except OSError as e:
+        session.log.error(f'Connection error: {e.strerror or e}')
+    finally:
+        SESSIONS.discard(session)
+        stream.close_gracefully()
+
+
+# The SMTP server of -bd on the loopback by default, in the event loop of a server of HTTP without a port, which stops it
+# gracefully with SIGINT or SIGTERM, once the messages in progress are sent, or at once with a second SIGINT
 def daemon(opts, gmail):
     host, _, port = opts['listen'].rpartition(':')
     if not port.isdigit():
         fail(EX_USAGE, f'--listen of ADDRESS:PORT, not {opts["listen"]}')
+    host = host or '127.0.0.1'
     try:
-        Pyjo.IOLoop.server(lambda loop, stream, id: Session(stream, gmail), address=host or '127.0.0.1', port=int(port))
+        Pyjo.IOLoop.server(lambda loop, stream, id: serve(stream, gmail), address=host, port=int(port))
     except OSError as e:
         fail(EX_CONFIG, f'cannot listen on {opts["listen"]}: {e.strerror or e}')
-    for number in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(number, lambda *_: Pyjo.IOLoop.stop())
+    LOG.info(
+        f'Listening on {host}:{port}', *(Field(name, opts[name]) for name in ('subject', 'impersonate') if opts[name])
+    )
 
-    # A socket pair that Python writes to on a signal wakes the event loop up, as Pyjo.Server.Daemon does: Python
-    # repeats a select that a signal interrupts, so that a server without connections would not see its stop
-    waker, wakee = socket.socketpair()
-    waker.setblocking(False)
-    wakee.setblocking(False)
-    signal.set_wakeup_fd(waker.fileno())
-    reactor = Pyjo.IOLoop.singleton.reactor
-    reactor.io(wakee, lambda reactor, writable: wakee.recv(4096)).watch(wakee, True, False)
-    try:
-        Pyjo.IOLoop.start()
-    finally:
-        signal.set_wakeup_fd(-1)
-        reactor.remove(wakee)
-        waker.close()
-        wakee.close()
+    @Pyjo.IOLoop.singleton.on('finish')
+    def stop(loop):
+        LOG.info('Stopping')
+        for session in list(SESSIONS):
+            session.stop()
+
+    Pyjo.Server.Daemon.new(listen=[], silent=True).run()
 
 
 def main():
     opts = options(sys.argv[1:])
+    if opts['daemon'] and not getenv('PYJO_LOG_LEVEL'):
+        LOG.level = 'info'
     ua = Pyjo.UserAgent.new()
     gmail = Pyjo.GCP.Client.new(service='gmail', credentials=credentials(opts, ua), ua=ua)
     try:

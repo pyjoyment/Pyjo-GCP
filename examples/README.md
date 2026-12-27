@@ -111,6 +111,14 @@ uv run python examples/sendmail.py --impersonate-service-account mailer@myprojec
   --subject noreply@example.com -bd --listen 127.0.0.1:2525
 ```
 
+The server logs its connections to the standard error, with the addresses of
+the senders and the recipients and the id that the Gmail API gives a message.
+`PYJO_LOG_LEVEL=warn` leaves only the errors, and `PYJO_LOG_FORMAT=json` gives
+the lines of JSON that Cloud Logging reads. A message of the standard input logs
+only an error, unless `PYJO_LOG_LEVEL` is `info`.
+
+`SIGTERM` stops the server once the messages in progress are sent.
+
 The server has no `AUTH` and no `STARTTLS`, so anyone who connects to it
 sends as the subject: it listens on the loopback, or in a network of its own,
 as a container next to the application.

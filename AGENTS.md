@@ -604,22 +604,31 @@ its key, whose provider of `Pyjo.GCP.Credentials.File` the example gives the
 subject, as google-auth has `with_subject`, or the user of
 `gcloud auth application-default login` with the scope of Gmail.
 With `-bd` of sendmail, the example is an SMTP server of RFC 5321 on
-`Pyjo.IOLoop.server`, a session of each connection, whose message goes to
-the Gmail API with `call_p` in the event loop of the server, and whose reply
-waits for the one of the API. The commands that the client sends before the
-reply, as PIPELINING lets it, stay in the buffer until the message is sent,
-so that their replies come in their order. The envelope of `MAIL FROM` and
+`Pyjo.IOLoop.server`, a session of each connection, a coroutine that reads
+the stream with `async for` and awaits `call_p` of the message to the Gmail
+API, in the event loop of the server, and whose reply waits for the one of the
+API. The commands that the client sends before the reply, as PIPELINING lets
+it, wait until the message is sent, as the coroutine goes on only then, so
+that their replies come in their order. The envelope of `MAIL FROM` and
 `RCPT TO` goes to the From and the Bcc of `complete`, as `-f` and the
 recipients of the arguments do. A temporary error of the API, of `429`, a
 status of `5xx` or a connection, is `451`, which the client tries again, as
 the server keeps no queue, and the others `550` and `554`. The server has no
-AUTH and no STARTTLS, so it listens on the loopback by default, and stops of
-`SIGINT` and `SIGTERM`, with the exit code `0` that `t/examples/sendmail.py`
-checks. A socket pair of `signal.set_wakeup_fd` wakes its event loop up on a
-signal, as `Pyjo.Server.Daemon` does: Python repeats a `select` that a signal
-interrupts, so a server without connections, whose loop has no timer, would
-not see `stop` of the handler of the signal, which a check of the time of the
-stop found.
+AUTH and no STARTTLS, so it listens on the loopback by default.
+`Pyjo.Server.Daemon` without a listen location runs its event loop, for the
+handlers of `SIGINT` and `SIGTERM`, which wake up a loop without connections
+and stop it gracefully, with the exit code `0`. The graceful stop waits for the
+connections to close, which an SMTP client may keep open for minutes, so the
+event `finish` of the loop ends the sessions with `421`, one with a message in
+progress after the reply of the message, as a message that Gmail has taken
+without a reply would be sent again.
+
+The example logs with `Pyjo.Log` to the standard error, of `PYJO_LOG_LEVEL` and
+`PYJO_LOG_FORMAT`: the server of `info` by default, with the client of the
+session in the context and the envelope as fields, and a message of the
+standard input of `warn` only, as cron mails what a command writes. The
+addresses of the envelope are personal data, which the README of the examples
+tells.
 
 `t/examples/sendmail.py` runs it against the Gmail API of its own of
 `GMAIL_EMULATOR_HOST`, which `<SERVICE>_EMULATOR_HOST` of `Pyjo.GCP.Config`

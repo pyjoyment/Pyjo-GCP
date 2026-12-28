@@ -13,3 +13,8 @@ output "api_key" {
   value       = google_apikeys_key.this.key_string
   sensitive   = true
 }
+
+output "google" {
+  description = "1 with the login with Google, for IDENTITY_PLATFORM_GOOGLE, or empty without it"
+  value       = var.google_client_id == null ? "" : "1"
+}

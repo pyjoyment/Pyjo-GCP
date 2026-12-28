@@ -25,6 +25,9 @@ __DATA__
       <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
       <button>Log in</button>
     </form>
+    % if google:
+    <p><a href="<%= url_for('google') %>">Log in with Google</a></p>
+    % end
   </body>
 </html>
 """
@@ -34,7 +37,7 @@ import Pyjo.GCP.Config
 import Pyjo.GCP.RSA
 import Pyjo.JSON
 
-from Pyjo.Util import b64url_decode, die, generate_secret
+from Pyjo.Util import b64url_decode, die, generate_secret, secure_compare
 from Pyjoyment.Lite import *
 
 import os
@@ -52,6 +55,9 @@ PROJECT = setting('IDENTITY_PLATFORM_PROJECT')
 TENANT = setting('IDENTITY_PLATFORM_TENANT')
 API_KEY = setting('IDENTITY_PLATFORM_API_KEY')
 
+# Whether the tenant has the provider google.com too, for the users with a Google Account, as of Gmail
+GOOGLE = bool(os.environ.get('IDENTITY_PLATFORM_GOOGLE'))
+
 # The endpoint of the API, or the one of IDENTITYTOOLKIT_EMULATOR_HOST, and the public keys of its tokens
 ENDPOINT = Pyjo.GCP.Config.new().endpoint_url('identitytoolkit')
 KEYS_URL = (
@@ -67,8 +73,10 @@ LEEWAY = 30
 
 # The errors of the API that are of who logs in; any other, as of the API key, is one of the configuration
 REJECTED = {
+    'ADMIN_ONLY_OPERATION',
     'EMAIL_NOT_FOUND',
     'INVALID_EMAIL',
+    'INVALID_IDP_RESPONSE',
     'INVALID_LOGIN_CREDENTIALS',
     'INVALID_PASSWORD',
     'TOO_MANY_ATTEMPTS_TRY_LATER',
@@ -144,26 +152,36 @@ async def verify(c, token):
     return claims
 
 
-# The ID token of an email and a password, or None if they are not the ones of a user
-async def sign_in(c, email, password):
-    url = Pyjo.URL.new(f'{ENDPOINT}/v1/accounts:signInWithPassword')
+# The response of a method of the accounts, or an empty one if the API rejects who logs in
+async def accounts(c, method, **data):
+    url = Pyjo.URL.new(f'{ENDPOINT}/v1/accounts:{method}')
     url.query = {'key': API_KEY}
-    data = {'email': email, 'password': password, 'tenantId': TENANT, 'returnSecureToken': True}
-    res = (await c.ua().post_p(url, json=data)).result
+    res = (await c.ua().post_p(url, json={'tenantId': TENANT, **data})).result
     if res.code == 200:
-        return res.json('/idToken')
+        return res.json()
 
     # As "INVALID_LOGIN_CREDENTIALS" or "TOO_MANY_ATTEMPTS_TRY_LATER : Access to this account ..."
     message = res.json('/error/message') or ''
     if message.split(' ')[0] in REJECTED:
         c.log().info(f'Login rejected: {message}')
-        return None
+        return {}
     raise Pyjo.Exception.new(f'Identity Platform: {res.code} {message}')
+
+
+# The session of the user of an ID token. The token itself does not go there, as the session is signed, but not encrypted
+async def log_in(c, token):
+    claims = await verify(c, token)
+    c.session(user={'sub': claims['sub'], 'email': claims.get('email')}, login_time=int(time.time()))
+    c.redirect_to('index')
+
+
+def rejected(c, error):
+    c.render('login', error=error, google=GOOGLE, status=403)
 
 
 @get('/login')
 def login_form(c):
-    c.render('login', error=None)
+    c.render('login', error=None, google=GOOGLE)
 
 
 @post('/login')
@@ -171,17 +189,55 @@ async def login(c):
     # The route has the name of the template, which would be rendered by itself at the first await
     c.render_later()
     if c.validation().csrf_protect().has_error('csrf_token'):
-        return c.render('login', error='The form has expired, try again', status=403)
+        return rejected(c, 'The form has expired, try again')
 
     # The same answer for an unknown user and a wrong password
-    token = await sign_in(c, c.param('email') or '', c.param('password') or '')
-    if token is None:
-        return c.render('login', error='Wrong email or password', status=403)
+    email, password = c.param('email') or '', c.param('password') or ''
+    result = await accounts(c, 'signInWithPassword', email=email, password=password, returnSecureToken=True)
+    if not (token := result.get('idToken')):
+        return rejected(c, 'Wrong email or password')
+    await log_in(c, token)
 
-    # The token itself does not go to the session, which is signed, but not encrypted
-    claims = await verify(c, token)
-    c.session(user={'sub': claims['sub'], 'email': claims.get('email')}, login_time=int(time.time()))
-    c.redirect_to('index')
+
+# Google asks the user and redirects back to the application with a code, which Identity Platform, the one that has the
+# secret of the OAuth client, changes for an ID token of its own, as the one of a password
+if GOOGLE:
+
+    @get('/login/google', 'google')
+    async def google(c):
+        result = await accounts(
+            c,
+            'createAuthUri',
+            providerId='google.com',
+            continueUri=str(c.url_for('google_callback').to_abs()),
+            authFlowType='CODE_FLOW',
+            oauthScope='openid email',
+            customParameter={'prompt': 'select_account'},
+        )
+        url = Pyjo.URL.new(result['authUri'])
+        c.session(google={'state': url.query.param('state'), 'session_id': result['sessionId']})
+        c.redirect_to(url)
+
+    @get('/login/google/callback', 'google_callback')
+    async def google_callback(c):
+        # The login has to be the one that this browser has started, and only once
+        attempt = c.session().pop('google', None)
+        if not attempt or not secure_compare(c.param('state') or '', attempt['state']):
+            return rejected(c, 'The login has expired, try again')
+        if not c.param('code'):
+            return rejected(c, 'The login with Google was cancelled')
+
+        # Without a token for a user that nobody has added, or whose email Google has not verified
+        result = await accounts(
+            c,
+            'signInWithIdp',
+            requestUri=str(c.req.url.to_abs()),
+            sessionId=attempt['session_id'],
+            returnSecureToken=True,
+        )
+        if not (token := result.get('idToken')):
+            return rejected(c, 'This Google Account has no access')
+        await log_in(c, token)
 
 
 # A program has an ID token in the header Authorization, in the place of the user and the password of Basic

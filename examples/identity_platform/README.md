@@ -7,8 +7,8 @@ authentication Basic: a browser gets a session, and a program sends an ID token
 as `Authorization: Bearer` to `/api`. The application checks the tokens itself,
 with the public keys of Google and `Pyjo.GCP.RSA`, without an SDK.
 
-The users are those of a tenant of the project, not Google Accounts. Nobody
-signs up on their own: `user.py` adds and deletes them, with the credentials of
+The users are those of a tenant of the project, with a password or, optionally,
+with their Google Account, as the one of Gmail. Nobody signs up on their own: `user.py` adds and deletes them, with the credentials of
 an administrator that `Pyjo.GCP.Client` finds.
 
 ## Creating the tenant
@@ -41,7 +41,7 @@ uv run python examples/identity_platform/user.py add alice@example.com
 uv run python examples/identity_platform/app.py daemon
 ```
 
-Log in at <http://127.0.0.1:3000>. In production, set `APP_SECRET`, which signs
+Log in at <http://localhost:3000>. In production, set `APP_SECRET`, which signs
 the sessions, to a long random value, the same for all instances, and
 `PYJO_MODE=production`, with which the cookie of the session needs HTTPS.
 
@@ -56,6 +56,43 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:3000/api/me
 
 A user that is deleted or disabled keeps the session for up to 8 hours,
 `MAX_AGE` of `app.py`, and a token until it expires.
+
+## Login with Google
+
+The login with a Google Account, as the one of Gmail, needs an OAuth client,
+which only the console makes, in
+[Google Auth Platform](https://console.cloud.google.com/auth/clients) of the
+project: a client of the type Web application, with
+`http://localhost:3000/login/google/callback` as its authorized redirect URI. An
+application whose audience is External and in testing takes only the accounts of
+its test users.
+
+Its ID and its secret go to the `terraform.tfvars` of this directory, which git
+ignores. The secret is in the state of OpenTofu too, and in Identity Platform,
+but the application does not need it:
+
+```hcl
+project              = "myproject"
+google_client_id     = "123-abc.apps.googleusercontent.com"
+google_client_secret = "..."
+```
+
+After an `apply`, the login page has the link of Google with one more variable:
+
+```sh
+export IDENTITY_PLATFORM_GOOGLE=$(tofu -chdir=examples/identity_platform output -raw google)
+```
+
+A Google Account logs in only when a user with its email is there, without a
+password when the standard input is empty:
+
+```sh
+uv run python examples/identity_platform/user.py add alice@gmail.com < /dev/null
+```
+
+The address of the browser has to be the one of the redirect URI, `localhost` and
+not `127.0.0.1`. For another domain, add it to the variable `domains`, and its
+URL with `https` to the OAuth client.
 
 ## Testing
 

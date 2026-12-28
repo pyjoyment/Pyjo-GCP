@@ -14,3 +14,27 @@ variable "name" {
     error_message = "The name has 4 to 20 letters, digits and hyphens, and starts with a letter."
   }
 }
+
+variable "domains" {
+  description = "The domains of the application, which a login with Google redirects back to"
+  type        = list(string)
+  default     = ["localhost"]
+}
+
+variable "google_client_id" {
+  description = "The ID of the OAuth client of the login with Google, or null without it"
+  type        = string
+  default     = null
+}
+
+variable "google_client_secret" {
+  description = "The secret of the OAuth client of the login with Google"
+  type        = string
+  default     = null
+  sensitive   = true
+
+  validation {
+    condition     = (var.google_client_id == null) == (var.google_client_secret == null)
+    error_message = "The login with Google needs both google_client_id and google_client_secret."
+  }
+}

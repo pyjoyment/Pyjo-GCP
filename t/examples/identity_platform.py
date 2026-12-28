@@ -2,6 +2,7 @@ import Pyjo.File
 import Pyjo.GCP.RSA
 import Pyjo.IOLoop.Server
 import Pyjo.JSON
+import Pyjo.URL
 import Pyjo.UserAgent
 
 from Pyjo.Test import *
@@ -49,6 +50,7 @@ app.log.level = 'fatal'
 key = Pyjo.GCP.RSA.new(Key.N, Key.E, Key.D, Key.P, Key.Q)
 users = {}
 requests = {'keys': 0}
+logins = {}
 
 
 def error(c, message, status=400):
@@ -73,19 +75,57 @@ def keys(c):
     c.render(json={'keys': [{'kid': 'key-1', 'kty': 'RSA', 'alg': 'RS256', 'use': 'sig', 'n': n, 'e': e}]})
 
 
-@post('/v1/accounts:signInWithPassword')
-def sign_in(c):
-    data = c.req.json()
+# A colon in a pattern would be a placeholder
+@post('/v1/<#method>')
+def method(c):
     if c.param('key') != 'api-key':
         return error(c, 'API key not valid. Please pass a valid API key.')
+    match c.param('method'):
+        case 'accounts:signInWithPassword':
+            sign_in(c)
+        case 'accounts:createAuthUri':
+            create_auth_uri(c)
+        case 'accounts:signInWithIdp':
+            sign_in_with_idp(c)
+
+
+def sign_in(c):
+    data = c.req.json()
     if data['tenantId'] != 'users-ab12c' or users.get(data['email']) != data['password']:
         return error(c, 'INVALID_LOGIN_CREDENTIALS')
+    c.render(json={'idToken': id_token(data['email'])})
+
+
+def id_token(email):
     now = int(time.time())
     claims = {
         'iss': 'https://securetoken.google.com/myproject', 'aud': 'myproject', 'sub': 'user-1', 'iat': now,
-        'exp': now + 3600, 'email': data['email'], 'firebase': {'tenant': 'users-ab12c'},
+        'exp': now + 3600, 'email': email, 'firebase': {'tenant': 'users-ab12c'},
     }
-    c.render(json={'idToken': key.jwt(claims, key_id='key-1')})
+    return key.jwt(claims, key_id='key-1')
+
+
+# The login with Google, whose code is the email of the account
+def create_auth_uri(c):
+    data = c.req.json()
+    if (data['tenantId'], data['providerId'], data['authFlowType']) != ('users-ab12c', 'google.com', 'CODE_FLOW'):
+        return error(c, 'OPERATION_NOT_ALLOWED')
+    n = str(len(logins))
+    logins[f'session-{n}'] = data['continueUri']
+    c.render(json={'authUri': f'https://accounts.google.com/o/oauth2/auth?state=state-{n}', 'sessionId': f'session-{n}'})
+
+
+def sign_in_with_idp(c):
+    data = c.req.json()
+    url = Pyjo.URL.new(data['requestUri'])
+    email = url.query.param('code')
+    if logins.pop(data['sessionId'], None) != str(url).split('?')[0]:
+        return error(c, 'INVALID_IDP_RESPONSE : Another session')
+    if email.startswith('unverified'):
+        return c.render(json={'needConfirmation': True})
+    if email not in users:
+        return error(c, 'ADMIN_ONLY_OPERATION')
+    c.render(json={'idToken': id_token(email)})
 
 
 # The API of an administrator
@@ -152,6 +192,7 @@ try:
             'CLOUDSDK_CONFIG': str(tmp),
             'IDENTITYTOOLKIT_EMULATOR_HOST': google,
             'IDENTITY_PLATFORM_API_KEY': 'api-key',
+            'IDENTITY_PLATFORM_GOOGLE': '1',
             'IDENTITY_PLATFORM_KEYS_URL': f'{google}/keys',
             'IDENTITY_PLATFORM_PROJECT': PROJECT,
             'IDENTITY_PLATFORM_TENANT': TENANT,
@@ -182,6 +223,35 @@ try:
         token = tx.res.dom().at('input[name=csrf_token]')['value']
         is_ok(browser.post(f'{base}/logout', form={'csrf_token': token}).res.code, 302, 'logged out')
         is_ok(browser.get(f'{base}/').res.code, 302, 'no session')
+
+    with subtest('Login with Google'):
+        if real:
+            is_ok(ua.get(f'{base}/login/google').res.code, 404, 'no login with Google without its variable')
+        else:
+            is_ok(ua.get(f'{base}/login').res.dom().at('a')['href'], '/login/google', 'link of the form')
+
+            def login_with_google(query, state=None):
+                browser = Pyjo.UserAgent.new(max_connections=0)
+                url = Pyjo.URL.new(browser.get(f'{base}/login/google').res.headers.location)
+                is_ok(url.host, 'accounts.google.com', 'redirect to Google')
+                callback = f'{base}/login/google/callback?state={state or url.query.param("state")}&{query}'
+                return browser, callback, browser.get(callback)
+
+            browser, callback, tx = login_with_google(f'code={EMAIL}')
+            is_deeply_ok((tx.res.code, tx.res.headers.location), (302, '/'), 'logged in')
+            is_ok(browser.get(f'{base}/').res.dom().at('p').text, f'Hello {EMAIL}!', 'user of the session')
+            is_ok(browser.get(callback).res.code, 403, 'callback only once')
+            is_ok(ua.get(callback).res.code, 403, 'callback of another browser')
+
+            for name, message, args in (
+                ('another state', 'The login has expired, try again', (f'code={EMAIL}', 'other')),
+                ('cancelled', 'The login with Google was cancelled', ('error=access_denied',)),
+                ('unknown user', 'This Google Account has no access', (f'code=no-{EMAIL}',)),
+                ('unverified email', 'This Google Account has no access', (f'code=unverified-{EMAIL}',)),
+            ):
+                browser, callback, tx = login_with_google(*args)
+                is_deeply_ok((tx.res.code, tx.res.dom().at('p.error').text), (403, message), name)
+                is_ok(browser.get(f'{base}/').res.code, 302, 'no session')
 
     with subtest('Token of a program'):
         tx = ua.post(

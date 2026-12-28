@@ -2,6 +2,7 @@
 The users of the tenant, with the Application Default Credentials, as nobody signs up on their own:
 
     python user.py add alice@example.com < password.txt
+    python user.py add alice@gmail.com < /dev/null  # no password, for a login with Google only
     python user.py delete alice@example.com
 """
 
@@ -36,7 +37,7 @@ def call(path, data):
 
 if action == 'add':
     password = getpass.getpass() if sys.stdin.isatty() else sys.stdin.readline().rstrip('\n')
-    user = call(accounts, {'email': email, 'password': password})
+    user = call(accounts, {'email': email, **({'password': password} if password else {})})
     print(user['localId'])
 else:
     users = call(f'{accounts}:lookup', {'email': [email]}).get('users') or die(f'No user {email}\n')

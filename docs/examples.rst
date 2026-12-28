@@ -62,7 +62,8 @@ Login with Identity Platform
 
 An application whose users log in with an email and a password of Identity
 Platform, which gives a browser a session, and takes an ID token of a program
-in the header ``Authorization``. The application checks the signature and the
+in the header ``Authorization``. The users can log in with a Google Account too,
+with an OAuth client of the console. The application checks the signature and the
 claims of the tokens itself, with the public keys of Google and
 :func:`Pyjo.GCP.RSA.verify`. The directory of the example has the OpenTofu of
 the tenant, and ``user.py``, which adds and deletes the users with

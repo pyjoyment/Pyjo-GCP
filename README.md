@@ -71,7 +71,8 @@ uv run python examples/sendmail.py --subject noreply@example.com -t -i < message
 
 or the metrics of an application on Cloud Run, which
 [`examples/cloud_run_metrics/`](examples/cloud_run_metrics) sends to Cloud
-Monitoring and deploys with OpenTofu.
+Monitoring and deploys with OpenTofu, or a login with Identity Platform, of
+[`examples/identity_platform/`](examples/identity_platform).
 
 ## Documentation
 

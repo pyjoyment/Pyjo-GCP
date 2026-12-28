@@ -656,6 +656,44 @@ The inline metadata of the application takes Pyjo-GCP of the checkout. The group
 `test` of `pyproject.toml` has Pyjo-OpenTelemetry, which the test of the example
 needs; the distribution itself does not depend on it.
 
+`examples/identity_platform` logs in the users of a tenant of Identity
+Platform, whose OpenTofu needs nothing made by hand, unlike a login with Google
+Accounts, whose OAuth client only the console makes. The server signs in with
+`accounts:signInWithPassword`, without the SDK of Firebase in the page.
+`verify` of `app.py` checks each token as one that anyone sent: the algorithm,
+the URL of the keys, the issuer, the audience and `firebase.tenant` are those
+of the application, not of the token, as an API key names no tenant, so that a
+token of another tenant of the project has a valid signature too.
+`b64url_decode` skips the characters that are not Base64, so the form of the
+token is checked before it. An unknown `kid` requests the keys again once a
+minute at most, as anyone can send one. An API key that is not valid is `400`
+too, as a wrong password, so `sign_in` tells them apart by the message.
+`POST /login` calls `render_later`, as its route has the name of a template,
+which Pyjoyment, as Mojolicious, renders when the action awaits.
+
+The login with Google is optional, as its OAuth client is made in the console.
+It is the provider `google.com` of the tenant, not OpenID Connect of the
+application: `accounts:createAuthUri` gives the URL of Google, and
+`accounts:signInWithIdp` changes the URL of the callback for an ID token of the
+tenant, so that `verify` has one issuer, and the application no secret of the
+client. The session keeps `state` and `sessionId` for one callback, as a callback
+of another browser would log the user in to an account of someone else. The tenant
+has no sign-up, so an account that `user.py` has not added gets
+`ADMIN_ONLY_OPERATION`. `authorized_domains` has no `localhost` by default.
+
+Identity Platform of a project is created once and cannot be deleted, so the
+sign-in methods are of a tenant, which `destroy` deletes. The API refuses a
+tenant without `allow_tenants` with `INVALID_PROJECT_ID`, and the creation of a
+configuration that is there already, which needs an `import`, with the same
+error.
+
+`t/examples/identity_platform.py` runs it against an API of its own, which signs
+its tokens with the key of `t/lib/Key.py`, or against the project of
+`TEST_IDENTITY_PLATFORM_PROJECT`, `TEST_IDENTITY_PLATFORM_TENANT` and
+`TEST_IDENTITY_PLATFORM_API_KEY`, with a user that `user.py` adds and deletes.
+The claims that only Google can sign and the login with Google, which needs a
+browser, are not tested there.
+
 ## Imports of the Package
 
 The modules of the distribution import the package and each other relatively,

@@ -21,6 +21,9 @@ __pycache__/
 *.tfstate.*
 *.tfvars
 
+# Logs, as the one of TF_LOG_PATH of OpenTofu
+*.log
+
 # The archive that "generate cloud-run-source" writes for OpenTofu
 /examples/cloud_run_metrics/app/dist/
 

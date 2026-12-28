@@ -12,6 +12,7 @@ metadata server of Compute Engine, GKE or Cloud Run.
 | -------------------- | ---------------------------------------------------------------------------------------------- |
 | `cloud_run_metrics/` | an application on Cloud Run that sends its metrics to Cloud Monitoring, deployed with OpenTofu |
 | `gcs.py`             | serves a bucket of Cloud Storage as a website, an application of Pyjoyment.Lite                |
+| `identity_platform/` | an application whose users log in with Identity Platform, set up with OpenTofu                 |
 | `sendmail.py`        | sends a message of the standard input with the Gmail API, in the place of `sendmail`           |
 
 ## Running
@@ -49,6 +50,11 @@ The application of `cloud_run_metrics/` runs on Google Cloud Run, from its
 source, and sends its metrics to Cloud Monitoring with the plugin of
 Pyjo-OpenTelemetry and the credentials of Pyjo-GCP, with a dashboard of them,
 as [`cloud_run_metrics/README.md`](cloud_run_metrics/README.md) says.
+
+The users of the application of `identity_platform/` log in with an email and a
+password of Identity Platform, and its programs with an ID token, which the
+application checks itself, as
+[`identity_platform/README.md`](identity_platform/README.md) says.
 
 ## sendmail
 
